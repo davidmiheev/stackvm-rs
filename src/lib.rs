@@ -27,6 +27,7 @@ pub struct Context {
     pub block_number: U256,
     pub timestamp: U256,
     pub coinbase: U256,
+    pub prevrandao: U256,
     pub gas_limit: U256,
     pub base_fee: U256,
 }
@@ -453,11 +454,11 @@ impl Machine {
             }
             0x44 => {
                 self.charge(GAS_BASE)?;
-                self.push(self.context.gas_limit)?;
+                self.push(self.context.prevrandao)?;
             }
             0x45 => {
                 self.charge(GAS_BASE)?;
-                self.push(U256::ZERO)?;
+                self.push(self.context.gas_limit)?;
             }
             0x48 => {
                 self.charge(GAS_BASE)?;
@@ -1052,6 +1053,19 @@ mod tests {
         assert_eq!(result.status, Status::Returned);
         assert_eq!(result.output.len(), 32);
         assert_eq!(result.output[31], 42);
+    }
+
+    #[test]
+    fn gaslimit_and_prevrandao_read_their_own_context_fields() {
+        let context = Context {
+            prevrandao: U256::from(11u8),
+            gas_limit: U256::from(22u8),
+            ..Context::default()
+        };
+        let mut machine = Machine::with_context(hex::decode("444500").unwrap(), 1_000, context);
+        let result = machine.run();
+        assert_eq!(result.status, Status::Stopped);
+        assert_eq!(result.stack, vec![U256::from(11u8), U256::from(22u8)]);
     }
 
     #[test]
