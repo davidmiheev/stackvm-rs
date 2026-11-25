@@ -5,10 +5,16 @@ fn main() {
         eprintln!("usage: stackvm-rs <hex-bytecode> [gas-limit]");
         std::process::exit(2);
     };
-    let gas_limit = std::env::args()
-        .nth(2)
-        .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(1_000_000);
+    let gas_limit = match std::env::args().nth(2) {
+        Some(value) => match value.parse::<u64>() {
+            Ok(gas_limit) => gas_limit,
+            Err(error) => {
+                eprintln!("invalid gas limit '{value}': {error}");
+                std::process::exit(2);
+            }
+        },
+        None => 1_000_000,
+    };
     let bytecode = bytecode.strip_prefix("0x").unwrap_or(&bytecode);
     let bytecode = match hex::decode(bytecode) {
         Ok(bytecode) => bytecode,

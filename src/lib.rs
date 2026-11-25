@@ -41,6 +41,7 @@ pub enum Status {
     Stopped,
     Returned,
     Reverted,
+    ReturnDataOutOfBounds,
     OutOfGas,
     InvalidOpcode(u8),
     UnsupportedOpcode(u8),
@@ -433,14 +434,13 @@ impl Machine {
             }
             0x3e => {
                 let memory_offset = self.pop()?;
-                let _data_offset = self.pop()?;
+                let data_offset = self.pop()?;
                 let len = self.pop()?;
-                if !len.is_zero() {
-                    return Err(Status::UnsupportedOpcode(op));
-                }
                 let copy_cost = word_cost(len, GAS_COPY_WORD);
-                let (_memory_offset, _len) =
-                    self.charge_memory_op(GAS_VERY_LOW, memory_offset, len, copy_cost)?;
+                self.charge_memory_op(GAS_VERY_LOW, memory_offset, len, copy_cost)?;
+                if !len.is_zero() || !data_offset.is_zero() {
+                    return Err(Status::ReturnDataOutOfBounds);
+                }
             }
             0x40 => {
                 self.charge(20)?;
@@ -1075,12 +1075,18 @@ mod tests {
 
     #[test]
     fn jumpdest_inside_push_data_is_not_valid() {
-        // PUSH2 immediate bytes include 0x5b, followed by an attempt to jump there.
-        let result = run_hex("615b00600000", 1_000);
-        assert_eq!(result.status, Status::Stopped);
-
-        let result = run_hex("6001565b00", 1_000);
+        // Jump to the 0x5b immediate byte inside PUSH2 at byte four.
+        let result = run_hex("600456615b0000", 1_000);
         assert_eq!(result.status, Status::InvalidJump);
+    }
+
+    #[test]
+    fn returndatacopy_checks_source_offset_for_empty_copy() {
+        let result = run_hex("6000600160003e00", 1_000);
+        assert_eq!(result.status, Status::ReturnDataOutOfBounds);
+
+        let result = run_hex("6000600060003e00", 1_000);
+        assert_eq!(result.status, Status::Stopped);
     }
 
     #[test]

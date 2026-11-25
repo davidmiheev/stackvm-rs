@@ -1,5 +1,5 @@
 use revm::context::{CfgEnv, Context as RevmContext, TxEnv};
-use revm::context_interface::result::ExecutionResult;
+use revm::context_interface::result::{ExecutionResult, SuccessReason};
 use revm::database::{BenchmarkDB, BENCH_CALLER, BENCH_TARGET};
 use revm::interpreter::interpreter_types::{InterpreterTypes, MemoryTr, StackTr};
 use revm::interpreter::Interpreter;
@@ -78,7 +78,17 @@ fn assert_same_execution_with_calldata(bytecode: &str, frame_gas: u64, calldata:
         revm_result.is_success(),
         "revm execution failed: {revm_result:?}"
     );
-    assert!(matches!(ours.status, Status::Stopped | Status::Returned));
+    let expected_status = match &revm_result {
+        ExecutionResult::Success { reason, .. } => match reason {
+            SuccessReason::Stop => Status::Stopped,
+            SuccessReason::Return => Status::Returned,
+            SuccessReason::SelfDestruct => {
+                panic!("selfdestruct is outside the supported opcode subset")
+            }
+        },
+        result => panic!("revm execution failed: {result:?}"),
+    };
+    assert_eq!(ours.status, expected_status, "termination status mismatch");
     assert_eq!(ours.stack, capture.stack, "stack mismatch");
     assert_eq!(ours.memory, capture.memory, "memory mismatch");
     assert_eq!(
