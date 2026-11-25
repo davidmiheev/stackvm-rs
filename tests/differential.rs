@@ -1,0 +1,115 @@
+use revm::context::{CfgEnv, Context as RevmContext, TxEnv};
+use revm::context_interface::result::ExecutionResult;
+use revm::database::{BenchmarkDB, BENCH_CALLER, BENCH_TARGET};
+use revm::interpreter::interpreter_types::{InterpreterTypes, MemoryTr, StackTr};
+use revm::interpreter::Interpreter;
+use revm::primitives::{hardfork::SpecId, Bytes, TxKind, U256};
+use revm::state::{Bytecode, EvmState};
+use revm::{InspectEvm, Inspector, MainBuilder, MainContext};
+use stackvm_rs::{execute, Status};
+use std::collections::HashMap;
+
+#[derive(Default, Debug)]
+struct Capture {
+    stack: Vec<U256>,
+    memory: Vec<u8>,
+    gas_remaining: u64,
+}
+
+impl<CTX, INTR> Inspector<CTX, INTR> for Capture
+where
+    INTR: InterpreterTypes,
+    INTR::Stack: StackTr,
+    INTR::Memory: MemoryTr,
+{
+    fn step_end(&mut self, interp: &mut Interpreter<INTR>, _context: &mut CTX) {
+        self.stack = interp.stack.data().to_vec();
+        let memory_len = interp.memory.size();
+        self.memory = interp.memory.slice(0..memory_len).to_vec();
+        self.gas_remaining = interp.gas.remaining();
+    }
+}
+
+fn run_revm(code: &[u8], frame_gas: u64) -> (ExecutionResult, EvmState, Capture) {
+    let bytecode = Bytecode::new_raw(Bytes::copy_from_slice(code));
+    let db = BenchmarkDB::new_bytecode(bytecode);
+    let ctx = RevmContext::mainnet()
+        .with_db(db)
+        .with_cfg(CfgEnv::new_with_spec(SpecId::CANCUN));
+    let mut evm = ctx.build_mainnet_with_inspector(Capture::default());
+
+    let output = evm
+        .inspect_tx(
+            TxEnv::builder()
+                .caller(BENCH_CALLER)
+                .kind(TxKind::Call(BENCH_TARGET))
+                .gas_limit(frame_gas + 21_000)
+                .build()
+                .unwrap(),
+        )
+        .unwrap();
+    let capture = std::mem::take(&mut evm.inspector);
+    (output.result, output.state, capture)
+}
+
+fn assert_same_execution(bytecode: &str, frame_gas: u64) {
+    let code = hex::decode(bytecode).unwrap();
+    let ours = execute(code.clone(), frame_gas);
+    let (revm_result, revm_state, capture) = run_revm(&code, frame_gas);
+
+    assert!(
+        revm_result.is_success(),
+        "revm execution failed: {revm_result:?}"
+    );
+    assert!(matches!(ours.status, Status::Stopped | Status::Returned));
+    assert_eq!(ours.stack, capture.stack, "stack mismatch");
+    assert_eq!(ours.memory, capture.memory, "memory mismatch");
+    assert_eq!(
+        ours.gas_remaining, capture.gas_remaining,
+        "frame gas mismatch"
+    );
+    assert_eq!(
+        ours.output,
+        revm_result
+            .output()
+            .map_or_else(Vec::new, |output| output.to_vec()),
+        "output mismatch"
+    );
+
+    let revm_storage: HashMap<U256, U256> = revm_state
+        .get(&BENCH_TARGET)
+        .map(|account| {
+            account
+                .storage
+                .iter()
+                .map(|(key, value)| (*key, value.present_value()))
+                .filter(|(_, value)| !value.is_zero())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(ours.storage, revm_storage, "storage mismatch");
+}
+
+#[test]
+fn arithmetic_matches_revm() {
+    // 3 - 2, finishing with one word on the stack.
+    assert_same_execution("600260030300", 1_000);
+}
+
+#[test]
+fn memory_and_return_match_revm() {
+    // Store 42, reload it, and return the 32 bytes at memory offset zero.
+    assert_same_execution("602a60005260005160206000f3", 1_000);
+}
+
+#[test]
+fn storage_matches_revm() {
+    // Store 42 at slot zero, reload it, and stop.
+    assert_same_execution("602a60005560005400", 30_000);
+}
+
+#[test]
+fn jump_matches_revm() {
+    // Jump over STOP to a real JUMPDEST and push 42.
+    assert_same_execution("600456005b602a00", 1_000);
+}
