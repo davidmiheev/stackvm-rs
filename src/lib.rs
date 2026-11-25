@@ -156,6 +156,7 @@ impl Machine {
         }
 
         if let Err(status) = self.execute_step() {
+            self.rollback_storage();
             self.gas_remaining = 0;
             self.status = status;
         }
@@ -604,11 +605,12 @@ impl Machine {
                 let len = self.pop()?;
                 let (offset, len) = self.charge_memory_op(0, offset, len, 0)?;
                 self.output = self.read_memory(offset, len);
-                self.status = if op == 0xf3 {
-                    Status::Returned
+                if op == 0xf3 {
+                    self.status = Status::Returned;
                 } else {
-                    Status::Reverted
-                };
+                    self.rollback_storage();
+                    self.status = Status::Reverted;
+                }
             }
             0xfe => {
                 self.charge(0)?;
@@ -632,6 +634,10 @@ impl Machine {
         }
 
         Ok(())
+    }
+
+    fn rollback_storage(&mut self) {
+        self.storage = self.original_storage.clone();
     }
 
     fn push(&mut self, value: U256) -> Result<(), Status> {
@@ -1032,6 +1038,17 @@ mod tests {
         assert_eq!(result.status, Status::Stopped);
         assert_eq!(result.stack, vec![U256::from(42u8)]);
         assert_eq!(result.storage.get(&U256::ZERO), Some(&U256::from(42u8)));
+    }
+
+    #[test]
+    fn reverted_and_failed_runs_roll_back_storage() {
+        let result = run_hex("602a60005560006000fd", 30_000);
+        assert_eq!(result.status, Status::Reverted);
+        assert!(result.storage.is_empty());
+
+        let result = run_hex("602a600055fe", 30_000);
+        assert_eq!(result.status, Status::InvalidOpcode(0xfe));
+        assert!(result.storage.is_empty());
     }
 
     #[test]
