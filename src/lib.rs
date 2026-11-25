@@ -151,6 +151,7 @@ impl Machine {
         }
 
         if let Err(status) = self.execute_step() {
+            self.gas_remaining = 0;
             self.status = status;
         }
     }
@@ -1087,6 +1088,18 @@ mod tests {
         let result = run_hex("6001600101", 5);
         assert_eq!(result.status, Status::OutOfGas);
         assert_eq!(result.gas_remaining, 0);
+    }
+
+    #[test]
+    fn exceptional_halts_consume_remaining_gas() {
+        for bytecode in ["fe", "600056", "01"] {
+            let result = run_hex(bytecode, 1_000);
+            assert!(matches!(
+                result.status,
+                Status::InvalidOpcode(_) | Status::InvalidJump | Status::StackUnderflow
+            ));
+            assert_eq!(result.gas_remaining, 0);
+        }
     }
 
     #[test]
