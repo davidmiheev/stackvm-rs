@@ -6,7 +6,7 @@ use revm::interpreter::Interpreter;
 use revm::primitives::{hardfork::SpecId, Bytes, TxKind, U256};
 use revm::state::{Bytecode, EvmState};
 use revm::{InspectEvm, Inspector, MainBuilder, MainContext};
-use stackvm_rs::{execute, Status};
+use stackvm_rs::{Context as VmContext, Machine, Status};
 use std::collections::HashMap;
 
 #[derive(Default, Debug)]
@@ -30,7 +30,15 @@ where
     }
 }
 
-fn run_revm(code: &[u8], frame_gas: u64) -> (ExecutionResult, EvmState, Capture) {
+fn intrinsic_gas(calldata: &[u8]) -> u64 {
+    21_000
+        + calldata
+            .iter()
+            .map(|byte| if *byte == 0 { 4 } else { 16 })
+            .sum::<u64>()
+}
+
+fn run_revm(code: &[u8], frame_gas: u64, calldata: &[u8]) -> (ExecutionResult, EvmState, Capture) {
     let bytecode = Bytecode::new_raw(Bytes::copy_from_slice(code));
     let db = BenchmarkDB::new_bytecode(bytecode);
     let ctx = RevmContext::mainnet()
@@ -43,7 +51,8 @@ fn run_revm(code: &[u8], frame_gas: u64) -> (ExecutionResult, EvmState, Capture)
             TxEnv::builder()
                 .caller(BENCH_CALLER)
                 .kind(TxKind::Call(BENCH_TARGET))
-                .gas_limit(frame_gas + 21_000)
+                .gas_limit(frame_gas + intrinsic_gas(calldata))
+                .data(Bytes::copy_from_slice(calldata))
                 .build()
                 .unwrap(),
         )
@@ -53,9 +62,17 @@ fn run_revm(code: &[u8], frame_gas: u64) -> (ExecutionResult, EvmState, Capture)
 }
 
 fn assert_same_execution(bytecode: &str, frame_gas: u64) {
+    assert_same_execution_with_calldata(bytecode, frame_gas, &[]);
+}
+
+fn assert_same_execution_with_calldata(bytecode: &str, frame_gas: u64, calldata: &[u8]) {
     let code = hex::decode(bytecode).unwrap();
-    let ours = execute(code.clone(), frame_gas);
-    let (revm_result, revm_state, capture) = run_revm(&code, frame_gas);
+    let context = VmContext {
+        calldata: calldata.to_vec(),
+        ..VmContext::default()
+    };
+    let ours = Machine::with_context(code.clone(), frame_gas, context).run();
+    let (revm_result, revm_state, capture) = run_revm(&code, frame_gas, calldata);
 
     assert!(
         revm_result.is_success(),
@@ -112,4 +129,17 @@ fn storage_matches_revm() {
 fn jump_matches_revm() {
     // Jump over STOP to a real JUMPDEST and push 42.
     assert_same_execution("600456005b602a00", 1_000);
+}
+
+#[test]
+fn tiny_solidity_contract_matches_revm() {
+    // Tiny.add(5): function selector plus one ABI-encoded uint256 argument.
+    let calldata =
+        hex::decode("1003e2d20000000000000000000000000000000000000000000000000000000000000005")
+            .unwrap();
+    assert_same_execution_with_calldata(
+        include_str!("fixtures/Tiny.bin-runtime"),
+        100_000,
+        &calldata,
+    );
 }

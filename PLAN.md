@@ -14,8 +14,8 @@ A stack machine with about 40 opcodes: arithmetic, memory, storage, JUMP and JUM
 - [x] Implement MLOAD, MSTORE, SLOAD and SSTORE.
 - [x] Implement JUMP and JUMPI with JUMPDEST validation.
 - [x] Add gas accounting per opcode, and stop with out-of-gas when it runs out.
-- [ ] Compile a tiny Solidity contract and run its bytecode.
-- [ ] Differential tests: run the same programs in revm and compare stack, storage and gas.
+- [x] Compile a tiny Solidity contract and run its bytecode.
+- [x] Differential tests: run the same programs in revm and compare stack, storage and gas.
 
 ## Done when
 
