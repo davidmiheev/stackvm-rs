@@ -15,6 +15,9 @@ const GAS_COPY_WORD: u64 = 3;
 const GAS_SLOAD_COLD: u64 = 2100;
 const GAS_SLOAD_WARM: u64 = 100;
 const GAS_SSTORE_COLD: u64 = 2100;
+const GAS_SSTORE_STATIC: u64 = 100;
+const GAS_SSTORE_SET_WITHOUT_LOAD: u64 = 19_900;
+const GAS_SSTORE_RESET_WITHOUT_COLD: u64 = 4_900;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Context {
@@ -70,6 +73,7 @@ pub struct Machine {
     stack: Vec<U256>,
     memory: Vec<u8>,
     storage: HashMap<U256, U256>,
+    original_storage: HashMap<U256, U256>,
     accessed_storage: HashSet<U256>,
     jumpdests: HashSet<usize>,
     gas_limit: u64,
@@ -92,6 +96,7 @@ impl Machine {
             stack: Vec::new(),
             memory: Vec::new(),
             storage: HashMap::new(),
+            original_storage: HashMap::new(),
             accessed_storage: HashSet::new(),
             jumpdests,
             gas_limit,
@@ -504,15 +509,20 @@ impl Machine {
                 let key = self.pop()?;
                 let value = self.pop()?;
                 let current = self.storage.get(&key).copied().unwrap_or_default();
+                let original = self.original_storage.get(&key).copied().unwrap_or_default();
                 let cold = !self.accessed_storage.contains(&key);
-                let base_cost = if value == current {
-                    GAS_SLOAD_WARM
-                } else if current.is_zero() && !value.is_zero() {
-                    20_000
+                let dynamic_cost = if value != current && original == current {
+                    if original.is_zero() {
+                        GAS_SSTORE_SET_WITHOUT_LOAD
+                    } else {
+                        GAS_SSTORE_RESET_WITHOUT_COLD
+                    }
                 } else {
-                    5_000
+                    0
                 };
-                let total = base_cost.saturating_add(if cold { GAS_SSTORE_COLD } else { 0 });
+                let total = GAS_SSTORE_STATIC
+                    .saturating_add(dynamic_cost)
+                    .saturating_add(if cold { GAS_SSTORE_COLD } else { 0 });
                 self.charge(total)?;
                 if cold {
                     self.accessed_storage.insert(key);
@@ -1022,6 +1032,14 @@ mod tests {
         assert_eq!(result.status, Status::Stopped);
         assert_eq!(result.stack, vec![U256::from(42u8)]);
         assert_eq!(result.storage.get(&U256::ZERO), Some(&U256::from(42u8)));
+    }
+
+    #[test]
+    fn repeated_storage_write_is_warm_and_cheap() {
+        let result = run_hex("6001600055600260005500", 30_000);
+        assert_eq!(result.status, Status::Stopped);
+        assert_eq!(result.gas_used, 22_212);
+        assert_eq!(result.storage.get(&U256::ZERO), Some(&U256::from(2u8)));
     }
 
     #[test]
