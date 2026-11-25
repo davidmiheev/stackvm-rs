@@ -355,6 +355,7 @@ impl Machine {
             }
             0x31 => {
                 self.charge(GAS_BASE)?;
+                let _address = self.pop()?;
                 self.push(U256::ZERO)?;
             }
             0x32 => {
@@ -435,6 +436,7 @@ impl Machine {
             }
             0x40 => {
                 self.charge(20)?;
+                let _block_number = self.pop()?;
                 self.push(U256::ZERO)?;
             }
             0x41 => {
@@ -1050,6 +1052,20 @@ mod tests {
         assert_eq!(result.status, Status::Returned);
         assert_eq!(result.output.len(), 32);
         assert_eq!(result.output[31], 42);
+    }
+
+    #[test]
+    fn balance_and_blockhash_pop_their_operands() {
+        for bytecode in ["60003100", "60004000"] {
+            let result = run_hex(bytecode, 1_000);
+            assert_eq!(result.status, Status::Stopped);
+            assert_eq!(result.stack, vec![U256::ZERO]);
+        }
+
+        for bytecode in ["3100", "4000"] {
+            let result = run_hex(bytecode, 1_000);
+            assert_eq!(result.status, Status::StackUnderflow);
+        }
     }
 
     #[test]
