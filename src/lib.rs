@@ -436,11 +436,11 @@ impl Machine {
                 let memory_offset = self.pop()?;
                 let data_offset = self.pop()?;
                 let len = self.pop()?;
-                let copy_cost = word_cost(len, GAS_COPY_WORD);
-                self.charge_memory_op(GAS_VERY_LOW, memory_offset, len, copy_cost)?;
                 if !len.is_zero() || !data_offset.is_zero() {
                     return Err(Status::ReturnDataOutOfBounds);
                 }
+                let copy_cost = word_cost(len, GAS_COPY_WORD);
+                self.charge_memory_op(GAS_VERY_LOW, memory_offset, len, copy_cost)?;
             }
             0x40 => {
                 self.charge(20)?;
@@ -1084,6 +1084,11 @@ mod tests {
     fn returndatacopy_checks_source_offset_for_empty_copy() {
         let result = run_hex("6000600160003e00", 1_000);
         assert_eq!(result.status, Status::ReturnDataOutOfBounds);
+        assert!(result.memory.is_empty());
+
+        let result = run_hex("6001600060003e00", 1_000);
+        assert_eq!(result.status, Status::ReturnDataOutOfBounds);
+        assert!(result.memory.is_empty());
 
         let result = run_hex("6000600060003e00", 1_000);
         assert_eq!(result.status, Status::Stopped);
