@@ -132,6 +132,28 @@ fn jump_matches_revm() {
 }
 
 #[test]
+fn arithmetic_bitwise_and_hashing_programs_match_revm() {
+    for (bytecode, gas) in [
+        ("6005600760050800", 1_000),       // ADDMOD: (5 + 7) % 5
+        ("6006600760050900", 1_000),       // MULMOD: (5 * 7) % 6
+        ("600560020a00", 1_000),           // EXP: 2^5
+        ("60ff60000b00", 1_000),           // SIGNEXTEND byte zero of 0xff
+        ("600160041b00", 1_000),           // SHL: 1 << 4
+        ("601060041c00", 1_000),           // SHR: 16 >> 4
+        ("600360021000", 1_000),           // LT: 2 < 3
+        ("611234601f1a00", 1_000),         // BYTE: low byte of 0x1234
+        ("602a600052602060002000", 2_000), // SHA3 over memory containing 42
+    ] {
+        assert_same_execution(bytecode, gas);
+    }
+}
+
+#[test]
+fn repeated_storage_write_matches_revm() {
+    assert_same_execution("6001600055600260005500", 30_000);
+}
+
+#[test]
 fn tiny_solidity_contract_matches_revm() {
     // Tiny.add(5): function selector plus one ABI-encoded uint256 argument.
     let calldata =
