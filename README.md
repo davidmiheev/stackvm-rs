@@ -9,7 +9,7 @@ Part of a set of small Rust projects for learning how web3 works from the inside
 | Area | Execution |
 | Effort | 2 weekends |
 | Route | Branch, choose by interest |
-| Status | Not started |
+| Status | In progress |
 
 ## What you build
 
@@ -18,6 +18,15 @@ A stack machine with about 40 opcodes: arithmetic, memory, storage, JUMP and JUM
 ## What you learn
 
 Deterministic execution, why gas exists, 256-bit arithmetic, and the storage and memory model.
+
+## Run
+
+```sh
+cargo run -- 602a60005260206000f3 1000000
+cargo test
+```
+
+The first argument is hex bytecode, with or without a `0x` prefix. The optional second argument is the gas limit.
 
 ## Crates
 
